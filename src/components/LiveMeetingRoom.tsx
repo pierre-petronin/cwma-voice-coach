@@ -1,0 +1,663 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  Clock,
+  HeartHandshake,
+  HelpCircle,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Volume2,
+  Wind,
+} from 'lucide-react';
+import { ADVISORY_PHASES, DIFFICULTY_CONFIG } from '../data/scenarios';
+import { LiveAudioEngine } from '../services/audioEngine';
+import { connectGeminiLiveSession, LiveSessionHandle } from '../services/geminiLive';
+import {
+  AppSettings,
+  ClientScenario,
+  DifficultyLevel,
+  PracticeModeConfig,
+  TranscriptEntry,
+} from '../types';
+
+interface LiveMeetingRoomProps {
+  settings: AppSettings;
+  scenario: ClientScenario;
+  mode: PracticeModeConfig;
+  difficulty: DifficultyLevel;
+  onEndSession: (transcript: TranscriptEntry[], durationSeconds: number) => void;
+  onCancel: () => void;
+}
+
+function formatTimer(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
+  settings,
+  scenario,
+  mode,
+  difficulty,
+  onEndSession,
+  onCancel,
+}) => {
+  const [status, setStatus] = useState<'connecting' | 'live' | 'error'>('connecting');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isMuted, setIsMuted] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [micLevel, setMicLevel] = useState(0);
+  const [speakerLevel, setSpeakerLevel] = useState(0);
+
+  // Safety-net coach state
+  const [showCoach, setShowCoach] = useState(
+    difficulty === 'gentle' || mode.id !== 'full-mock'
+  );
+  const [activePhaseIndex, setActivePhaseIndex] = useState(mode.focusPhaseIndex ?? 0);
+  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const [finsaChecked, setFinsaChecked] = useState<Record<string, boolean>>({
+    segmentation: false,
+    disclosures: false,
+    riskProfile: false,
+    suitability: false,
+    protocol: false,
+  });
+  const [showFreezeHelper, setShowFreezeHelper] = useState(false);
+
+  // Transcript & text fallback
+  const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [textInput, setTextInput] = useState('');
+
+  const sessionRef = useRef<LiveSessionHandle | null>(null);
+  const audioRef = useRef<LiveAudioEngine | null>(null);
+  const transcriptRef = useRef<TranscriptEntry[]>([]);
+  const elapsedRef = useRef(0);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  const appendTranscriptDelta = (speaker: 'advisor' | 'client', delta: string) => {
+    const cleaned = delta;
+    if (!cleaned) return;
+    setTranscript((prev) => {
+      const last = prev[prev.length - 1];
+      let next: TranscriptEntry[];
+      if (last && last.speaker === speaker && Date.now() - last.timestamp < 12000) {
+        next = [
+          ...prev.slice(0, -1),
+          {
+            ...last,
+            text: last.text + cleaned,
+            timestamp: Date.now(),
+          },
+        ];
+      } else {
+        next = [
+          ...prev,
+          {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            speaker,
+            text: cleaned.trimStart(),
+            timestamp: Date.now(),
+          },
+        ];
+      }
+      transcriptRef.current = next;
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (showTranscript) {
+      transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [transcript, showTranscript]);
+
+  // Timer
+  useEffect(() => {
+    if (status !== 'live') return;
+    const interval = window.setInterval(() => {
+      setElapsedSeconds((prev) => {
+        elapsedRef.current = prev + 1;
+        return prev + 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [status]);
+
+  // Connect Live API + Mic Audio Engine
+  useEffect(() => {
+    let cancelled = false;
+
+    async function boot() {
+      try {
+        const audio = new LiveAudioEngine();
+        audioRef.current = audio;
+
+        const session = await connectGeminiLiveSession({
+          apiKey: settings.apiKey,
+          model: settings.liveModel,
+          scenario,
+          mode,
+          difficulty,
+          callbacks: {
+            onOpen: () => {
+              if (!cancelled) {
+                setStatus('live');
+              }
+            },
+            onAudioOutput: (base64Pcm24k) => {
+              audio.playPcm24kBase64(base64Pcm24k);
+            },
+            onInterrupted: () => {
+              audio.clearPlaybackQueue();
+            },
+            onUserTranscript: (text) => {
+              appendTranscriptDelta('advisor', text);
+            },
+            onClientTranscript: (text) => {
+              appendTranscriptDelta('client', text);
+            },
+            onTurnComplete: () => {
+              // Turn boundary
+            },
+            onError: (msg) => {
+              if (!cancelled) {
+                setStatus('error');
+                setErrorMessage(msg);
+              }
+            },
+            onClose: (reason) => {
+              if (!cancelled && status !== 'error' && reason) {
+                setErrorMessage(`Session closed: ${reason}`);
+              }
+            },
+          },
+        });
+
+        if (cancelled) {
+          session.close();
+          return;
+        }
+        sessionRef.current = session;
+
+        await audio.start({
+          onAudioChunk: (chunk) => {
+            session.sendAudioChunk(chunk);
+          },
+          onMicLevel: (lvl) => setMicLevel(lvl),
+          onSpeakerLevel: (lvl) => setSpeakerLevel(lvl),
+        });
+
+        // Kick off the client greeting naturally so she doesn't face awkward dead air
+        session.sendTextMessage(
+          '(The advisor has just entered the private banking meeting room. Please give your brief, natural opening greeting in character as the client.)'
+        );
+      } catch (err) {
+        if (!cancelled) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Could not start voice session. Check microphone permissions and your Gemini API key.';
+          setStatus('error');
+          setErrorMessage(msg);
+        }
+      }
+    }
+
+    void boot();
+
+    return () => {
+      cancelled = true;
+      sessionRef.current?.close();
+      sessionRef.current = null;
+      void audioRef.current?.stop();
+      audioRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggleMute = () => {
+    const next = !isMuted;
+    setIsMuted(next);
+    audioRef.current?.setMuted(next);
+  };
+
+  const handleSendText = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = textInput.trim();
+    if (!trimmed || !sessionRef.current) return;
+    sessionRef.current.sendTextMessage(trimmed);
+    appendTranscriptDelta('advisor', trimmed);
+    setTextInput('');
+  };
+
+  const handleFinish = async () => {
+    sessionRef.current?.close();
+    await audioRef.current?.stop();
+    onEndSession(transcriptRef.current, elapsedRef.current);
+  };
+
+  const activePhase = ADVISORY_PHASES[activePhaseIndex];
+  const isClientSpeaking = speakerLevel > 0.04;
+  const isAdvisorSpeaking = !isMuted && micLevel > 0.06;
+
+  return (
+    <div className="min-h-screen bg-[#F6F4EF] text-[#1A2433] flex flex-col">
+      {/* Top Control Bar */}
+      <header className="h-16 bg-white border-b border-[#E5E0D5] px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <div className="flex items-center gap-3 min-w-0">
+          <span
+            className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+              status === 'live'
+                ? 'bg-[#2B8A68] animate-pulse'
+                : status === 'connecting'
+                  ? 'bg-[#D69E2E] animate-pulse'
+                  : 'bg-[#C53030]'
+            }`}
+          />
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-[#1A2433] truncate">
+              {scenario.name}
+            </div>
+            <div className="text-[11px] text-[#647082] truncate">
+              {mode.shortLabel} · {DIFFICULTY_CONFIG[difficulty].badge}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F1EA] text-xs font-mono font-medium text-[#1A2433]">
+            <Clock className="h-3.5 w-3.5 text-[#8C6D32]" />
+            {formatTimer(elapsedSeconds)}
+          </div>
+
+          <button
+            onClick={() => setShowCoach((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+              showCoach
+                ? 'border-[#1A2433] bg-[#1A2433] text-white'
+                : 'border-[#D8D2C5] bg-white text-[#1A2433] hover:bg-[#FAF8F3]'
+            }`}
+          >
+            <HeartHandshake className="h-3.5 w-3.5 text-[#E5C98E]" />
+            <span className="hidden sm:inline">Safety-Net Coach</span>
+          </button>
+
+          <button
+            onClick={handleFinish}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#9E362E] hover:bg-[#822B24] text-white text-xs font-medium transition-colors cursor-pointer shadow-xs"
+          >
+            <PhoneOff className="h-3.5 w-3.5" />
+            <span>End &amp; Grade</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Split Stage */}
+      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left/Center Voice Stage */}
+        <div
+          className={`${
+            showCoach ? 'lg:col-span-7' : 'lg:col-span-10 lg:col-start-2'
+          } flex flex-col gap-5`}
+        >
+          {/* Voice Orb Card */}
+          <div className="rounded-3xl bg-white border border-[#E5E0D5] shadow-sm p-6 sm:p-10 flex flex-col items-center text-center relative overflow-hidden">
+            {status === 'error' ? (
+              <div className="max-w-md py-6 space-y-4">
+                <div className="h-12 w-12 rounded-2xl bg-[#FBECEB] text-[#9E362E] flex items-center justify-center mx-auto">
+                  <AlertCircle className="h-6 w-6" />
+                </div>
+                <h2 className="text-2xl font-semibold text-[#1A2433]">
+                  Could not connect voice session
+                </h2>
+                <p className="text-xs text-[#5B6778] leading-relaxed">
+                  {errorMessage ||
+                    'Please check your Gemini API key, microphone permissions, or try switching the Live Voice Model in Settings.'}
+                </p>
+                <button
+                  onClick={onCancel}
+                  className="px-5 py-2.5 rounded-xl bg-[#1A2433] text-white text-xs font-medium cursor-pointer"
+                >
+                  Back to Setup
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Calming Visual Voice Orb */}
+                <div className="relative h-44 w-44 flex items-center justify-center my-2">
+                  {/* Outer breathing halo */}
+                  <div
+                    className={`absolute inset-0 rounded-full transition-transform duration-150 ${
+                      isClientSpeaking
+                        ? 'bg-[#C5A467]/25'
+                        : isAdvisorSpeaking
+                          ? 'bg-[#2B8A68]/20'
+                          : 'bg-[#1A2433]/8 animate-gentle-pulse'
+                    }`}
+                    style={{
+                      transform: `scale(${
+                        1 + Math.max(speakerLevel, micLevel) * 0.45
+                      })`,
+                    }}
+                  />
+                  {/* Inner core */}
+                  <div
+                    className={`relative h-28 w-28 rounded-full flex flex-col items-center justify-center shadow-lg transition-colors duration-300 ${
+                      isClientSpeaking
+                        ? 'bg-gradient-to-br from-[#C5A467] to-[#9E7D3F] text-white'
+                        : isMuted
+                          ? 'bg-[#8D99A8] text-white'
+                          : 'bg-gradient-to-br from-[#1A2433] to-[#2B3D55] text-[#E5C98E]'
+                    }`}
+                  >
+                    {isClientSpeaking ? (
+                      <Volume2 className="h-8 w-8" />
+                    ) : isMuted ? (
+                      <MicOff className="h-8 w-8" />
+                    ) : (
+                      <Mic className="h-8 w-8" />
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-2 space-y-1">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#8C6D32]">
+                    {status === 'connecting'
+                      ? 'Connecting to meeting room…'
+                      : isClientSpeaking
+                        ? `${scenario.name} is speaking`
+                        : isMuted
+                          ? 'Microphone muted — take a breath'
+                          : isAdvisorSpeaking
+                            ? 'Listening to you…'
+                            : 'Ready — speak naturally whenever you’re ready'}
+                  </div>
+                  <p className="text-xs text-[#647082]">
+                    You can interrupt naturally at any time, just like a real conversation.
+                  </p>
+                </div>
+
+                {/* Primary Controls */}
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    onClick={toggleMute}
+                    disabled={status !== 'live'}
+                    className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
+                      isMuted
+                        ? 'border-[#9E362E] bg-[#FBECEB] text-[#9E362E]'
+                        : 'border-[#D8D2C5] bg-[#FAF9F6] text-[#1A2433] hover:bg-[#EFECE4]'
+                    }`}
+                  >
+                    {isMuted ? (
+                      <>
+                        <MicOff className="h-4 w-4" />
+                        Unmute Mic
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-4 w-4" />
+                        Mute / Pause
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setShowCoach(true);
+                      setShowFreezeHelper((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium bg-[#F2ECE0] hover:bg-[#E7DEC9] text-[#7A5D26] transition-colors cursor-pointer"
+                  >
+                    <Wind className="h-4 w-4" />
+                    I Froze — Help Me Bridge
+                  </button>
+                </div>
+
+                {/* Text Fallback Bar */}
+                <form
+                  onSubmit={handleSendText}
+                  className="mt-6 w-full max-w-md flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={textInput}
+                    onChange={(e) => setTextInput(e.target.value)}
+                    disabled={status !== 'live'}
+                    placeholder="Or type a response here if you prefer…"
+                    className="flex-1 rounded-xl border border-[#E2DDD2] bg-[#FAF9F6] px-3.5 py-2 text-xs text-[#1A2433] focus:outline-none focus:ring-2 focus:ring-[#C5A467]/50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={status !== 'live' || !textInput.trim()}
+                    className="p-2 rounded-xl bg-[#1A2433] text-white disabled:opacity-40 cursor-pointer"
+                    aria-label="Send text response"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
+
+          {/* Collapsible Live Transcript */}
+          <div className="rounded-2xl bg-white border border-[#E5E0D5] overflow-hidden shadow-xs">
+            <button
+              onClick={() => setShowTranscript((v) => !v)}
+              className="w-full px-5 py-3.5 flex items-center justify-between text-xs font-semibold text-[#526072] hover:bg-[#FAF9F6] transition-colors cursor-pointer"
+            >
+              <span>Live Transcript ({transcript.length} turns)</span>
+              {showTranscript ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </button>
+
+            {showTranscript && (
+              <div className="border-t border-[#EFECE4] p-4 max-h-64 overflow-y-auto space-y-3 bg-[#FAF9F6]">
+                {transcript.length === 0 ? (
+                  <p className="text-xs text-[#7B8797] text-center py-4">
+                    Transcript will appear here automatically as you and the client speak.
+                  </p>
+                ) : (
+                  transcript.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`flex flex-col ${
+                        entry.speaker === 'advisor' ? 'items-end' : 'items-start'
+                      }`}
+                    >
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7B8797] mb-1">
+                        {entry.speaker === 'advisor' ? 'You (Advisor)' : scenario.name}
+                      </span>
+                      <div
+                        className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                          entry.speaker === 'advisor'
+                            ? 'bg-[#1A2433] text-white'
+                            : 'bg-white border border-[#E5E0D5] text-[#1A2433]'
+                        }`}
+                      >
+                        {entry.text}
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={transcriptEndRef} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Safety-Net Coach Panel */}
+        {showCoach && (
+          <aside className="lg:col-span-5 space-y-4">
+            {/* Emergency Freeze-Recovery Box */}
+            {showFreezeHelper && (
+              <div className="rounded-2xl bg-[#FDF9F0] border border-[#DFC99B] p-5 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#8C6D32]">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Calm Reset &amp; Bridge Phrases
+                  </div>
+                  <button
+                    onClick={() => setShowFreezeHelper(false)}
+                    className="text-xs text-[#8C6D32] hover:underline cursor-pointer"
+                  >
+                    Hide
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3 p-3 rounded-xl bg-white/80 border border-[#EDE2C8]">
+                  <div className="h-8 w-8 rounded-full bg-[#C5A467]/30 flex items-center justify-center shrink-0 animate-breath">
+                    <Wind className="h-4 w-4 text-[#8C6D32]" />
+                  </div>
+                  <p className="text-xs text-[#4A5568] leading-relaxed">
+                    <strong>Breathe in for 4s, out for 4s.</strong> A short pause actually makes a private banker sound thoughtful and composed. Use any phrase below to regain control:
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {activePhase.bridgePhrases.map((phrase, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3 rounded-xl bg-white border border-[#EFE6D2] text-xs text-[#1A2433] leading-relaxed"
+                    >
+                      {phrase}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 5-Phase Advisory Map */}
+            <div className="rounded-2xl bg-white border border-[#E5E0D5] p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#526072]">
+                  CWMA Advisory Phase Guide
+                </span>
+                <span className="text-[11px] text-[#8C6D32] font-medium">
+                  {activePhase.timeGuide}
+                </span>
+              </div>
+
+              {/* Phase Selector Tabs */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {ADVISORY_PHASES.map((phase) => (
+                  <button
+                    key={phase.id}
+                    onClick={() => setActivePhaseIndex(phase.index)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      activePhaseIndex === phase.index
+                        ? 'bg-[#1A2433] text-white'
+                        : 'bg-[#F2EFE8] text-[#526072] hover:bg-[#E7E2D8]'
+                    }`}
+                  >
+                    {phase.index + 1}. {phase.title.split(' ')[1]}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <h3 className="text-sm font-semibold text-[#1A2433]">
+                  {activePhase.title}
+                </h3>
+                <p className="mt-1 text-xs text-[#5B6778] leading-relaxed">
+                  {activePhase.goal}
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {activePhase.checklist.map((item, i) => {
+                  const key = `${activePhase.id}-${i}`;
+                  const checked = Boolean(checkedItems[key]);
+                  return (
+                    <button
+                      key={key}
+                      onClick={() =>
+                        setCheckedItems((prev) => ({ ...prev, [key]: !prev[key] }))
+                      }
+                      className={`w-full text-left flex items-start gap-2.5 p-2.5 rounded-xl border text-xs transition-colors cursor-pointer ${
+                        checked
+                          ? 'border-[#C7E5D9] bg-[#F2FAF6] text-[#226B51] line-through opacity-80'
+                          : 'border-[#EFECE4] bg-[#FAF9F6] text-[#1A2433] hover:border-[#C5A467]'
+                      }`}
+                    >
+                      {checked ? (
+                        <CheckCircle2 className="h-4 w-4 text-[#2B8A68] shrink-0 mt-0.5" />
+                      ) : (
+                        <Circle className="h-4 w-4 text-[#B6BFC9] shrink-0 mt-0.5" />
+                      )}
+                      <span>{item}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!showFreezeHelper && (
+                <button
+                  onClick={() => setShowFreezeHelper(true)}
+                  className="w-full py-2 px-3 rounded-xl border border-[#E5D7B8] bg-[#FDF9F0] text-xs font-medium text-[#8C6D32] hover:bg-[#F7EEDB] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  Show Bridge Phrases for {activePhase.title.split('.')[0]}
+                </button>
+              )}
+            </div>
+
+            {/* FinSA Mandatory Guardrails */}
+            <div className="rounded-2xl bg-white border border-[#E5E0D5] p-5 shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#526072]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#2B6B57]" />
+                FinSA Mandatory Checkpoints
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { key: 'segmentation', label: 'Client Segmentation' },
+                  { key: 'disclosures', label: 'Fees & Conflicts' },
+                  { key: 'riskProfile', label: 'Capacity vs. Tolerance' },
+                  { key: 'suitability', label: 'Suitability Check' },
+                  { key: 'protocol', label: 'Advisory Protocol' },
+                ].map((item) => {
+                  const active = finsaChecked[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      onClick={() =>
+                        setFinsaChecked((prev) => ({
+                          ...prev,
+                          [item.key]: !prev[item.key],
+                        }))
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#2B8A68] bg-[#E6F4EE] text-[#226B51]'
+                          : 'border-[#E2DDD2] bg-[#FAF9F6] text-[#526072] hover:border-[#C5A467]'
+                      }`}
+                    >
+                      {active ? (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <Circle className="h-3.5 w-3.5 text-[#B6BFC9]" />
+                      )}
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+};

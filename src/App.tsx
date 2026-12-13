@@ -1,0 +1,167 @@
+import React, { useState } from 'react';
+import { LiveMeetingRoom } from './components/LiveMeetingRoom';
+import { ScorecardView } from './components/ScorecardView';
+import { SettingsModal } from './components/SettingsModal';
+import { SetupDashboard } from './components/SetupDashboard';
+import { CLIENT_SCENARIOS, PRACTICE_MODES } from './data/scenarios';
+import { generateObserverScorecard } from './services/observerScorer';
+import {
+  deleteSession,
+  loadSessions,
+  loadSettings,
+  saveSession,
+  saveSettings,
+} from './services/storage';
+import {
+  AppSettings,
+  ClientScenario,
+  DifficultyLevel,
+  PracticeMode,
+  SavedSession,
+  TranscriptEntry,
+} from './types';
+
+type Screen = 'setup' | 'meeting' | 'scorecard';
+
+export function App() {
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [showSettings, setShowSettings] = useState(false);
+
+  const [screen, setScreen] = useState<Screen>('setup');
+  const [selectedMode, setSelectedMode] = useState<PracticeMode>('drill-opening');
+  const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyLevel>('gentle');
+  const [selectedScenario, setSelectedScenario] = useState<ClientScenario>(CLIENT_SCENARIOS[0]);
+  const [customClientName, setCustomClientName] = useState('');
+  const [customDossierText, setCustomDossierText] = useState('');
+
+  const [savedSessions, setSavedSessions] = useState<SavedSession[]>(() => loadSessions());
+  const [activeSession, setActiveSession] = useState<SavedSession | null>(null);
+  const [isScoring, setIsScoring] = useState(false);
+  const [scoringError, setScoringError] = useState<string | null>(null);
+
+  const currentModeConfig = PRACTICE_MODES.find((m) => m.id === selectedMode)!;
+
+  const handleSaveSettings = (next: AppSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
+
+  const handleStartSession = () => {
+    if (!settings.apiKey.trim()) {
+      setShowSettings(true);
+      return;
+    }
+    setScreen('meeting');
+  };
+
+  const runScoring = async (session: SavedSession) => {
+    setIsScoring(true);
+    setScoringError(null);
+    try {
+      const scorecard = await generateObserverScorecard({
+        apiKey: settings.apiKey,
+        scoringModel: settings.scoringModel,
+        scenario: selectedScenario,
+        mode: currentModeConfig,
+        difficulty: session.difficulty,
+        transcript: session.transcript,
+      });
+      const completed: SavedSession = { ...session, scorecard };
+      setActiveSession(completed);
+      setSavedSessions(saveSession(completed));
+    } catch (err) {
+      setScoringError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to generate Observer Scorecard.'
+      );
+    } finally {
+      setIsScoring(false);
+    }
+  };
+
+  const handleEndSession = (transcript: TranscriptEntry[], durationSeconds: number) => {
+    const draftSession: SavedSession = {
+      id: `session-${Date.now()}`,
+      dateIso: new Date().toISOString(),
+      scenarioName: selectedScenario.name,
+      modeLabel: currentModeConfig.shortLabel,
+      difficulty: selectedDifficulty,
+      durationSeconds,
+      transcript,
+    };
+    setActiveSession(draftSession);
+    setSavedSessions(saveSession(draftSession));
+    setScreen('scorecard');
+
+    if (transcript.length > 0 && settings.apiKey.trim()) {
+      void runScoring(draftSession);
+    } else {
+      setScoringError(
+        'The meeting ended before any conversation was transcribed. Try a quick 1–2 minute exchange so the Observer can score you!'
+      );
+    }
+  };
+
+  return (
+    <>
+      {screen === 'setup' && (
+        <SetupDashboard
+          hasApiKey={Boolean(settings.apiKey.trim())}
+          onOpenSettings={() => setShowSettings(true)}
+          selectedMode={selectedMode}
+          onSelectMode={setSelectedMode}
+          selectedDifficulty={selectedDifficulty}
+          onSelectDifficulty={setSelectedDifficulty}
+          selectedScenario={selectedScenario}
+          onSelectScenario={setSelectedScenario}
+          customDossierText={customDossierText}
+          onChangeCustomDossier={setCustomDossierText}
+          customClientName={customClientName}
+          onChangeCustomClientName={setCustomClientName}
+          onStartSession={handleStartSession}
+          savedSessions={savedSessions}
+          onViewSession={(s) => {
+            setActiveSession(s);
+            setScoringError(null);
+            setIsScoring(false);
+            setScreen('scorecard');
+          }}
+          onDeleteSession={(id) => setSavedSessions(deleteSession(id))}
+        />
+      )}
+
+      {screen === 'meeting' && (
+        <LiveMeetingRoom
+          settings={settings}
+          scenario={selectedScenario}
+          mode={currentModeConfig}
+          difficulty={selectedDifficulty}
+          onEndSession={handleEndSession}
+          onCancel={() => setScreen('setup')}
+        />
+      )}
+
+      {screen === 'scorecard' && activeSession && (
+        <ScorecardView
+          session={activeSession}
+          isLoading={isScoring}
+          error={scoringError}
+          onBackToSetup={() => setScreen('setup')}
+          onPracticeAgain={() => setScreen('meeting')}
+          onRetryScoring={() => void runScoring(activeSession)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          settings={settings}
+          onSave={handleSaveSettings}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export default App;
