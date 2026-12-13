@@ -11,6 +11,7 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -37,6 +38,8 @@ interface LiveMeetingRoomProps {
   onCancel: () => void;
 }
 
+const FALLBACK_LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-12-2025';
+
 function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
@@ -52,7 +55,11 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   onCancel,
 }) => {
   const [status, setStatus] = useState<'connecting' | 'live' | 'error'>('connecting');
+  const [statusNote, setStatusNote] = useState('Requesting microphone & connecting…');
+  const [activeModel, setActiveModel] = useState(settings.liveModel);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [audioSuspended, setAudioSuspended] = useState(false);
+
   const [isMuted, setIsMuted] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
@@ -75,18 +82,18 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
 
   // Transcript & text fallback
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
-  const [showTranscript, setShowTranscript] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(true);
   const [textInput, setTextInput] = useState('');
 
   const sessionRef = useRef<LiveSessionHandle | null>(null);
   const audioRef = useRef<LiveAudioEngine | null>(null);
   const transcriptRef = useRef<TranscriptEntry[]>([]);
   const elapsedRef = useRef(0);
+  const isEndingRef = useRef(false);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const appendTranscriptDelta = (speaker: 'advisor' | 'client', delta: string) => {
-    const cleaned = delta;
-    if (!cleaned) return;
+    if (!delta) return;
     setTranscript((prev) => {
       const last = prev[prev.length - 1];
       let next: TranscriptEntry[];
@@ -95,7 +102,7 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
           ...prev.slice(0, -1),
           {
             ...last,
-            text: last.text + cleaned,
+            text: last.text + delta,
             timestamp: Date.now(),
           },
         ];
@@ -105,7 +112,7 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
           {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             speaker,
-            text: cleaned.trimStart(),
+            text: delta.trimStart(),
             timestamp: Date.now(),
           },
         ];
@@ -133,74 +140,122 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
     return () => window.clearInterval(interval);
   }, [status]);
 
-  // Connect Live API + Mic Audio Engine
+  // Connect Mic FIRST (while user click gesture is fresh), then Live API with automatic fallback
   useEffect(() => {
     let cancelled = false;
 
+    async function connectWithModel(modelToUse: string, allowFallback: boolean) {
+      let setupCompleted = false;
+      setActiveModel(modelToUse);
+      setStatusNote(`Connecting to ${modelToUse}…`);
+
+      const session = await connectGeminiLiveSession({
+        apiKey: settings.apiKey,
+        model: modelToUse,
+        scenario,
+        mode,
+        difficulty,
+        callbacks: {
+          onOpen: () => {
+            if (!cancelled) {
+              setStatusNote('Connected — finalizing voice session…');
+            }
+          },
+          onSetupComplete: () => {
+            setupCompleted = true;
+            if (cancelled) return;
+            setStatus('live');
+            setErrorMessage(null);
+            // Check if browser suspended AudioContext
+            const state = audioRef.current?.getAudioState();
+            if (state && (state.input === 'suspended' || state.output === 'suspended')) {
+              setAudioSuspended(true);
+            }
+            // Trigger a natural opening greeting from the client
+            sessionRef.current?.sendTextMessage(
+              '(The advisor has just entered the private banking meeting room. Please give a brief, natural opening greeting in character as the client.)'
+            );
+          },
+          onAudioOutput: (base64Pcm24k) => {
+            audioRef.current?.playPcm24kBase64(base64Pcm24k);
+          },
+          onInterrupted: () => {
+            audioRef.current?.clearPlaybackQueue();
+          },
+          onUserTranscript: (text) => {
+            appendTranscriptDelta('advisor', text);
+          },
+          onClientTranscript: (text) => {
+            appendTranscriptDelta('client', text);
+          },
+          onTurnComplete: () => {
+            // Turn boundary
+          },
+          onError: (msg) => {
+            if (cancelled || isEndingRef.current) return;
+            setStatus('error');
+            setErrorMessage(msg);
+          },
+          onClose: (code, reason) => {
+            if (cancelled || isEndingRef.current) return;
+            // If primary model closed before setupComplete (e.g., model not available on key), auto-fallback once!
+            if (
+              !setupCompleted &&
+              allowFallback &&
+              modelToUse !== FALLBACK_LIVE_MODEL
+            ) {
+              setStatusNote(
+                `${modelToUse} unavailable (${code}${reason ? `: ${reason}` : ''}) — switching to fallback voice model…`
+              );
+              void connectWithModel(FALLBACK_LIVE_MODEL, false).catch((err) => {
+                if (!cancelled) {
+                  setStatus('error');
+                  setErrorMessage(
+                    err instanceof Error ? err.message : 'Fallback model connection failed.'
+                  );
+                }
+              });
+              return;
+            }
+
+            setStatus('error');
+            const detail = reason
+              ? `${reason} (code ${code})`
+              : `WebSocket closed unexpectedly (code ${code || 'unknown'})`;
+            setErrorMessage(
+              `Voice session disconnected: ${detail}. Check that your Gemini API key has Live API access, or switch the Live Voice Model in Settings.`
+            );
+          },
+        },
+      });
+
+      if (cancelled) {
+        session.close();
+        return;
+      }
+      sessionRef.current = session;
+    }
+
     async function boot() {
       try {
+        // 1. Start microphone & AudioContext IMMEDIATELY so user gesture is preserved
         const audio = new LiveAudioEngine();
         audioRef.current = audio;
-
-        const session = await connectGeminiLiveSession({
-          apiKey: settings.apiKey,
-          model: settings.liveModel,
-          scenario,
-          mode,
-          difficulty,
-          callbacks: {
-            onOpen: () => {
-              if (!cancelled) {
-                setStatus('live');
-              }
-            },
-            onAudioOutput: (base64Pcm24k) => {
-              audio.playPcm24kBase64(base64Pcm24k);
-            },
-            onInterrupted: () => {
-              audio.clearPlaybackQueue();
-            },
-            onUserTranscript: (text) => {
-              appendTranscriptDelta('advisor', text);
-            },
-            onClientTranscript: (text) => {
-              appendTranscriptDelta('client', text);
-            },
-            onTurnComplete: () => {
-              // Turn boundary
-            },
-            onError: (msg) => {
-              if (!cancelled) {
-                setStatus('error');
-                setErrorMessage(msg);
-              }
-            },
-            onClose: (reason) => {
-              if (!cancelled && status !== 'error' && reason) {
-                setErrorMessage(`Session closed: ${reason}`);
-              }
-            },
-          },
-        });
-
-        if (cancelled) {
-          session.close();
-          return;
-        }
-        sessionRef.current = session;
-
         await audio.start({
           onAudioChunk: (chunk) => {
-            session.sendAudioChunk(chunk);
+            sessionRef.current?.sendAudioChunk(chunk);
           },
           onMicLevel: (lvl) => setMicLevel(lvl),
           onSpeakerLevel: (lvl) => setSpeakerLevel(lvl),
         });
 
-        // Kick off the client greeting naturally so she doesn't face awkward dead air
-        session.sendTextMessage(
-          '(The advisor has just entered the private banking meeting room. Please give your brief, natural opening greeting in character as the client.)'
-        );
+        if (cancelled) {
+          await audio.stop();
+          return;
+        }
+
+        // 2. Connect to Gemini Live API (with automatic fallback if gemini-4-live isn't enabled on the key)
+        await connectWithModel(settings.liveModel, true);
       } catch (err) {
         if (!cancelled) {
           const msg =
@@ -217,6 +272,7 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
 
     return () => {
       cancelled = true;
+      isEndingRef.current = true;
       sessionRef.current?.close();
       sessionRef.current = null;
       void audioRef.current?.stop();
@@ -225,7 +281,13 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleResumeAudio = async () => {
+    const ok = await audioRef.current?.ensureResumed();
+    if (ok) setAudioSuspended(false);
+  };
+
   const toggleMute = () => {
+    void handleResumeAudio();
     const next = !isMuted;
     setIsMuted(next);
     audioRef.current?.setMuted(next);
@@ -233,6 +295,7 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
+    void handleResumeAudio();
     const trimmed = textInput.trim();
     if (!trimmed || !sessionRef.current) return;
     sessionRef.current.sendTextMessage(trimmed);
@@ -241,6 +304,7 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   };
 
   const handleFinish = async () => {
+    isEndingRef.current = true;
     sessionRef.current?.close();
     await audioRef.current?.stop();
     onEndSession(transcriptRef.current, elapsedRef.current);
@@ -248,7 +312,7 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
 
   const activePhase = ADVISORY_PHASES[activePhaseIndex];
   const isClientSpeaking = speakerLevel > 0.04;
-  const isAdvisorSpeaking = !isMuted && micLevel > 0.06;
+  const isAdvisorSpeaking = !isMuted && micLevel > 0.05;
 
   return (
     <div className="min-h-screen bg-[#F6F4EF] text-[#1A2433] flex flex-col">
@@ -269,7 +333,8 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
               {scenario.name}
             </div>
             <div className="text-[11px] text-[#647082] truncate">
-              {mode.shortLabel} · {DIFFICULTY_CONFIG[difficulty].badge}
+              {mode.shortLabel} · {DIFFICULTY_CONFIG[difficulty].badge} ·{' '}
+              <span className="font-mono text-[10px]">{activeModel}</span>
             </div>
           </div>
         </div>
@@ -318,24 +383,35 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
                   <AlertCircle className="h-6 w-6" />
                 </div>
                 <h2 className="text-2xl font-semibold text-[#1A2433]">
-                  Could not connect voice session
+                  Voice Session Interrupted
                 </h2>
                 <p className="text-xs text-[#5B6778] leading-relaxed">
                   {errorMessage ||
                     'Please check your Gemini API key, microphone permissions, or try switching the Live Voice Model in Settings.'}
                 </p>
-                <button
-                  onClick={onCancel}
-                  className="px-5 py-2.5 rounded-xl bg-[#1A2433] text-white text-xs font-medium cursor-pointer"
-                >
-                  Back to Setup
-                </button>
+                <div className="flex items-center justify-center gap-3">
+                  <button
+                    onClick={onCancel}
+                    className="px-5 py-2.5 rounded-xl bg-[#1A2433] text-white text-xs font-medium cursor-pointer"
+                  >
+                    Back to Setup
+                  </button>
+                </div>
               </div>
             ) : (
               <>
+                {audioSuspended && (
+                  <button
+                    onClick={() => void handleResumeAudio()}
+                    className="mb-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FDF3E3] border border-[#E5C98E] text-xs font-semibold text-[#8C6D32] cursor-pointer hover:bg-[#F7E8CC]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Browser paused audio — click here to activate microphone &amp; speaker
+                  </button>
+                )}
+
                 {/* Calming Visual Voice Orb */}
                 <div className="relative h-44 w-44 flex items-center justify-center my-2">
-                  {/* Outer breathing halo */}
                   <div
                     className={`absolute inset-0 rounded-full transition-transform duration-150 ${
                       isClientSpeaking
@@ -350,7 +426,6 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
                       })`,
                     }}
                   />
-                  {/* Inner core */}
                   <div
                     className={`relative h-28 w-28 rounded-full flex flex-col items-center justify-center shadow-lg transition-colors duration-300 ${
                       isClientSpeaking
@@ -370,21 +445,29 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-2 space-y-1">
+                <div className="mt-2 space-y-1.5">
                   <div className="text-xs font-semibold uppercase tracking-wider text-[#8C6D32]">
                     {status === 'connecting'
-                      ? 'Connecting to meeting room…'
+                      ? statusNote
                       : isClientSpeaking
                         ? `${scenario.name} is speaking`
                         : isMuted
                           ? 'Microphone muted — take a breath'
                           : isAdvisorSpeaking
-                            ? 'Listening to you…'
-                            : 'Ready — speak naturally whenever you’re ready'}
+                            ? 'Hearing your voice…'
+                            : 'Live — speak naturally whenever you’re ready'}
                   </div>
-                  <p className="text-xs text-[#647082]">
-                    You can interrupt naturally at any time, just like a real conversation.
-                  </p>
+
+                  {/* Live Mic Input Level Meter */}
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <span className="text-[10px] font-medium text-[#7B8797]">Mic</span>
+                    <div className="w-28 h-1.5 rounded-full bg-[#EFECE4] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#2B8A68] transition-all duration-75"
+                        style={{ width: `${Math.min(100, Math.round(micLevel * 100))}%` }}
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 {/* Primary Controls */}
@@ -501,7 +584,6 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
         {/* Right Safety-Net Coach Panel */}
         {showCoach && (
           <aside className="lg:col-span-5 space-y-4">
-            {/* Emergency Freeze-Recovery Box */}
             {showFreezeHelper && (
               <div className="rounded-2xl bg-[#FDF9F0] border border-[#DFC99B] p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between">
@@ -539,7 +621,6 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
               </div>
             )}
 
-            {/* 5-Phase Advisory Map */}
             <div className="rounded-2xl bg-white border border-[#E5E0D5] p-5 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-[#526072]">
@@ -550,7 +631,6 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
                 </span>
               </div>
 
-              {/* Phase Selector Tabs */}
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {ADVISORY_PHASES.map((phase) => (
                   <button
@@ -614,7 +694,6 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
               )}
             </div>
 
-            {/* FinSA Mandatory Guardrails */}
             <div className="rounded-2xl bg-white border border-[#E5E0D5] p-5 shadow-xs space-y-3">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#526072]">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#2B6B57]" />

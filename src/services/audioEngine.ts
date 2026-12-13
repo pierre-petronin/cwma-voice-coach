@@ -147,6 +147,32 @@ export class LiveAudioEngine {
     }
   }
 
+  async ensureResumed(): Promise<boolean> {
+    let resumed = true;
+    if (this.inputCtx && this.inputCtx.state === 'suspended') {
+      await this.inputCtx.resume().catch(() => {
+        resumed = false;
+      });
+    }
+    if (this.outputCtx && this.outputCtx.state === 'suspended') {
+      await this.outputCtx.resume().catch(() => {
+        resumed = false;
+      });
+    }
+    return (
+      resumed &&
+      this.inputCtx?.state === 'running' &&
+      this.outputCtx?.state === 'running'
+    );
+  }
+
+  getAudioState(): { input: string; output: string } {
+    return {
+      input: this.inputCtx?.state ?? 'closed',
+      output: this.outputCtx?.state ?? 'closed',
+    };
+  }
+
   playPcm24kBase64(base64Data: string): void {
     if (!this.outputCtx) return;
     if (this.outputCtx.state === 'suspended') {

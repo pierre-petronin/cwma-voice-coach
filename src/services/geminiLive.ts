@@ -45,13 +45,14 @@ STRICT ROLE-PLAY RULES:
 
 export interface LiveSessionCallbacks {
   onOpen: () => void;
+  onSetupComplete: () => void;
   onAudioOutput: (base64Pcm24k: string) => void;
   onInterrupted: () => void;
   onUserTranscript: (text: string) => void;
   onClientTranscript: (text: string) => void;
   onTurnComplete: () => void;
   onError: (message: string) => void;
-  onClose: (reason?: string) => void;
+  onClose: (code: number, reason: string) => void;
 }
 
 export interface LiveSessionHandle {
@@ -76,6 +77,8 @@ export async function connectGeminiLiveSession(params: {
   });
 
   const systemInstruction = buildClientSystemInstruction(scenario, mode, difficulty);
+  let isReady = false;
+  let isClosed = false;
 
   const session = await ai.live.connect({
     model,
@@ -96,13 +99,18 @@ export async function connectGeminiLiveSession(params: {
       contextWindowCompression: {
         slidingWindow: {},
       },
-      sessionResumption: {},
     },
     callbacks: {
       onopen: () => {
         callbacks.onOpen();
       },
       onmessage: (response) => {
+        if (response.setupComplete) {
+          isReady = true;
+          callbacks.onSetupComplete();
+          return;
+        }
+
         const content = response.serverContent;
         if (!content) return;
 
@@ -136,21 +144,27 @@ export async function connectGeminiLiveSession(params: {
             ? err.message
             : typeof err === 'object' && err !== null && 'message' in err
               ? String((err as { message: unknown }).message)
-              : 'Connection error with Gemini Live API.';
+              : 'WebSocket connection error with Gemini Live API.';
         callbacks.onError(msg);
       },
       onclose: (event) => {
+        isClosed = true;
+        const code =
+          event && typeof event === 'object' && 'code' in event
+            ? Number((event as { code?: unknown }).code || 0)
+            : 0;
         const reason =
           event && typeof event === 'object' && 'reason' in event
             ? String((event as { reason?: unknown }).reason || '')
             : '';
-        callbacks.onClose(reason);
+        callbacks.onClose(code, reason);
       },
     },
   });
 
   return {
     sendAudioChunk: (base64Pcm16k: string) => {
+      if (!isReady || isClosed) return;
       try {
         session.sendRealtimeInput({
           audio: {
@@ -159,13 +173,15 @@ export async function connectGeminiLiveSession(params: {
           },
         });
       } catch {
-        // Ignore transient send errors if closing
+        // Ignore transient send errors while closing
       }
     },
     sendTextMessage: (text: string) => {
+      if (!isReady || isClosed) return;
       session.sendRealtimeInput({ text });
     },
     close: () => {
+      isClosed = true;
       try {
         session.close();
       } catch {
