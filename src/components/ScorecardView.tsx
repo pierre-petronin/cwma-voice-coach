@@ -104,17 +104,31 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
                 }`}
               >
                 <span className="text-3xl font-bold tracking-tight">
-                  {scorecard.overallPercentage}%
+                  {scorecard.totalPoints ?? scorecard.overallPercentage}
+                  <span className="text-sm font-medium opacity-75">/100</span>
                 </span>
                 <span className="text-[10px] font-semibold uppercase tracking-wider">
-                  {scorecard.passed ? 'SAQ Pass' : 'Keep Building'}
+                  {scorecard.passed ? 'SAQ Pass' : 'Target: 70+'}
                 </span>
               </div>
 
               <div className="space-y-2 text-center sm:text-left">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F2ECE0] text-[#8C6D32]">
-                  <Sparkles className="h-3 w-3" />
-                  SAQ CWMA Observer Evaluation (70% Pass Threshold)
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F2ECE0] text-[#8C6D32]">
+                    <Sparkles className="h-3 w-3" />
+                    Fitch Learning / SAQ CWMA Grid (25 Criteria · 70% Pass)
+                  </span>
+                  {typeof session.advisorTalkPct === 'number' && (
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                        session.advisorTalkPct > 60
+                          ? 'bg-[#FDF3E3] text-[#9A6316]'
+                          : 'bg-[#E6F4EE] text-[#226B51]'
+                      }`}
+                    >
+                      Talk Balance: You {session.advisorTalkPct}% · Client {100 - session.advisorTalkPct}%
+                    </span>
+                  )}
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-semibold text-[#1A2433]">
                   {scorecard.passed
@@ -240,10 +254,10 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
             <section className="rounded-2xl bg-white border border-[#E5E0D5] p-6 shadow-xs space-y-4">
               <div>
                 <h2 className="text-xl font-semibold text-[#1A2433]">
-                  20-Criteria SAQ Rubric Breakdown
+                  25-Criteria SAQ CWMA Evaluation Grid (1–4 Scale)
                 </h2>
                 <p className="text-xs text-[#647082]">
-                  Click any pillar to inspect individual examiner scores (1–5) and notes.
+                  Click any of the 6 official dimensions to inspect individual examiner scores (1–4) and feedback.
                 </p>
               </div>
 
@@ -263,6 +277,11 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
                       >
                         <span className="text-sm font-semibold text-[#1A2433] text-left">
                           {pillar.pillar}
+                          {pillar.weightLabel && (
+                            <span className="ml-2 text-[11px] font-normal text-[#647082]">
+                              ({pillar.weightLabel})
+                            </span>
+                          )}
                         </span>
                         <div className="flex items-center gap-3 shrink-0">
                           <div className="w-24 h-2 rounded-full bg-[#E5E0D5] overflow-hidden hidden sm:block">
@@ -303,14 +322,14 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
                               </div>
                               <span
                                 className={`inline-flex items-center justify-center px-2.5 py-1 rounded-lg text-xs font-bold shrink-0 ${
-                                  c.score >= 4
+                                  c.score >= 3
                                     ? 'bg-[#E6F4EE] text-[#226B51]'
-                                    : c.score === 3
+                                    : c.score === 2
                                       ? 'bg-[#FDF3E3] text-[#9A6316]'
                                       : 'bg-[#FBECEB] text-[#9E362E]'
                                 }`}
                               >
-                                {c.score} / 5
+                                {c.score} / 4
                               </span>
                             </div>
                           ))}

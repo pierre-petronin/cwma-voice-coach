@@ -1,10 +1,10 @@
 export type PracticeMode =
   | 'full-mock'
-  | 'drill-opening'
-  | 'drill-fact-finding'
-  | 'drill-proposal'
-  | 'drill-objections'
-  | 'drill-closing';
+  | 'drill-intro-positioning'
+  | 'drill-profiling'
+  | 'drill-proposal-saa'
+  | 'drill-negotiation-papac'
+  | 'drill-closing-crosssell';
 
 export type DifficultyLevel = 'gentle' | 'standard' | 'tough';
 
@@ -32,7 +32,7 @@ export interface PracticeModeConfig {
   durationLabel: string;
   targetMinutes: number;
   description: string;
-  focusPhaseIndex?: number; // 0..4 for drills
+  focusPhaseIndex?: number; // 0..5 for drills
   openingContext: string;
 }
 
@@ -40,6 +40,7 @@ export interface AdvisoryPhase {
   id: string;
   index: number;
   title: string;
+  weightLabel: string;
   timeGuide: string;
   goal: string;
   checklist: string[];
@@ -55,12 +56,13 @@ export interface TranscriptEntry {
 
 export interface RubricCriterionScore {
   criterion: string;
-  score: number; // 1 to 5
+  score: number; // 1 to 4 (official SAQ CWMA scale)
   observation: string;
 }
 
 export interface RubricPillarScore {
   pillar: string;
+  weightLabel: string;
   percentage: number;
   criteria: RubricCriterionScore[];
 }
@@ -73,6 +75,8 @@ export interface PhrasingUpgrade {
 
 export interface ObserverScorecard {
   overallPercentage: number;
+  totalPoints: number; // out of 100 (25 criteria x 4 pts)
+  maxPoints: number;
   passed: boolean; // >= 70% SAQ threshold
   encouragingSummary: string;
   pillars: RubricPillarScore[];
@@ -95,6 +99,7 @@ export interface SavedSession {
   modeLabel: string;
   difficulty: DifficultyLevel;
   durationSeconds: number;
+  advisorTalkPct?: number;
   transcript: TranscriptEntry[];
   scorecard?: ObserverScorecard;
 }

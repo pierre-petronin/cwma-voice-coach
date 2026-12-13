@@ -42,7 +42,7 @@ export function App() {
   }, [magicBanner]);
 
   const [screen, setScreen] = useState<Screen>('setup');
-  const [selectedMode, setSelectedMode] = useState<PracticeMode>('drill-opening');
+  const [selectedMode, setSelectedMode] = useState<PracticeMode>('drill-intro-positioning');
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyLevel>('gentle');
   const [selectedScenario, setSelectedScenario] = useState<ClientScenario>(CLIENT_SCENARIOS[0]);
   const [customClientName, setCustomClientName] = useState('');
@@ -78,6 +78,7 @@ export function App() {
         scenario: selectedScenario,
         mode: currentModeConfig,
         difficulty: session.difficulty,
+        advisorTalkPct: session.advisorTalkPct,
         transcript: session.transcript,
       });
       const completed: SavedSession = { ...session, scorecard };
@@ -94,7 +95,11 @@ export function App() {
     }
   };
 
-  const handleEndSession = (transcript: TranscriptEntry[], durationSeconds: number) => {
+  const handleEndSession = (
+    transcript: TranscriptEntry[],
+    durationSeconds: number,
+    advisorTalkPct?: number
+  ) => {
     const draftSession: SavedSession = {
       id: `session-${Date.now()}`,
       dateIso: new Date().toISOString(),
@@ -102,6 +107,7 @@ export function App() {
       modeLabel: currentModeConfig.shortLabel,
       difficulty: selectedDifficulty,
       durationSeconds,
+      advisorTalkPct,
       transcript,
     };
     setActiveSession(draftSession);

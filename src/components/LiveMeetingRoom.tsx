@@ -35,7 +35,11 @@ interface LiveMeetingRoomProps {
   scenario: ClientScenario;
   mode: PracticeModeConfig;
   difficulty: DifficultyLevel;
-  onEndSession: (transcript: TranscriptEntry[], durationSeconds: number) => void;
+  onEndSession: (
+    transcript: TranscriptEntry[],
+    durationSeconds: number,
+    advisorTalkPct?: number
+  ) => void;
   onCancel: () => void;
 }
 
@@ -68,6 +72,8 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   const [audioChunksSent, setAudioChunksSent] = useState(0);
   const [inputDevices, setInputDevices] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
+  const [advisorTalkTicks, setAdvisorTalkTicks] = useState(0);
+  const [clientTalkTicks, setClientTalkTicks] = useState(0);
 
   // Safety-net coach & dossier state
   const [showCoach, setShowCoach] = useState(
@@ -95,6 +101,8 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   const transcriptRef = useRef<TranscriptEntry[]>([]);
   const elapsedRef = useRef(0);
   const isEndingRef = useRef(false);
+  const advisorTicksRef = useRef(0);
+  const clientTicksRef = useRef(0);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const appendTranscriptDelta = (speaker: 'advisor' | 'client', delta: string) => {
@@ -253,8 +261,24 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
               setAudioChunksSent((c) => c + 1);
             }
           },
-          onMicLevel: (lvl) => setMicLevel(lvl),
-          onSpeakerLevel: (lvl) => setSpeakerLevel(lvl),
+          onMicLevel: (lvl) => {
+            setMicLevel(lvl);
+            if (lvl > 0.08) {
+              advisorTicksRef.current += 1;
+              if (advisorTicksRef.current % 3 === 0) {
+                setAdvisorTalkTicks(advisorTicksRef.current);
+              }
+            }
+          },
+          onSpeakerLevel: (lvl) => {
+            setSpeakerLevel(lvl);
+            if (lvl > 0.05) {
+              clientTicksRef.current += 1;
+              if (clientTicksRef.current % 3 === 0) {
+                setClientTalkTicks(clientTicksRef.current);
+              }
+            }
+          },
         });
 
         const { devices, activeDeviceId } = await audio.listInputDevices();
@@ -336,8 +360,19 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
     isEndingRef.current = true;
     sessionRef.current?.close();
     await audioRef.current?.stop();
-    onEndSession(transcriptRef.current, elapsedRef.current);
+    const totalTicks = advisorTicksRef.current + clientTicksRef.current;
+    const talkPct =
+      totalTicks > 10
+        ? Math.round((advisorTicksRef.current / totalTicks) * 100)
+        : undefined;
+    onEndSession(transcriptRef.current, elapsedRef.current, talkPct);
   };
+
+  const totalTalkTicks = advisorTalkTicks + clientTalkTicks;
+  const advisorTalkPct =
+    totalTalkTicks > 10
+      ? Math.round((advisorTalkTicks / totalTalkTicks) * 100)
+      : null;
 
   const activePhase = ADVISORY_PHASES[activePhaseIndex];
   const isClientSpeaking = speakerLevel > 0.04;
@@ -511,6 +546,34 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
                           </option>
                         ))}
                       </select>
+                    )}
+
+                    {/* Live Talk-Time Balance Meter (Active Listening Coach) */}
+                    {advisorTalkPct !== null && (
+                      <div className="mt-1 w-full max-w-xs rounded-xl bg-[#FAF9F6] border border-[#EAE5DA] px-3 py-2 space-y-1">
+                        <div className="flex items-center justify-between text-[10px] font-medium">
+                          <span className="text-[#526072]">
+                            Talk Balance: <strong className="text-[#1A2433]">You {advisorTalkPct}%</strong> · Client {100 - advisorTalkPct}%
+                          </span>
+                          <span
+                            className={
+                              advisorTalkPct > 60
+                                ? 'text-[#9A6316] font-semibold'
+                                : 'text-[#226B51] font-semibold'
+                            }
+                          >
+                            {advisorTalkPct > 60 ? 'Ask an open Q' : 'Great balance'}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-[#E5E0D5] overflow-hidden flex">
+                          <div
+                            className={`h-full transition-all duration-300 ${
+                              advisorTalkPct > 60 ? 'bg-[#D69E2E]' : 'bg-[#2B8A68]'
+                            }`}
+                            style={{ width: `${advisorTalkPct}%` }}
+                          />
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
