@@ -43,8 +43,13 @@ Evaluate the advisor across these 4 pillars (5 criteria each = 20 criteria total
 
 SAQ passing threshold is 70%. Return strictly valid JSON matching the schema.`;
 
+  const modelToUse =
+    scoringModel && !scoringModel.startsWith('gemini-2.5')
+      ? scoringModel
+      : 'gemini-3.8-flash';
+
   const response = await ai.models.generateContent({
-    model: scoringModel || 'gemini-2.5-flash',
+    model: modelToUse,
     contents: prompt,
     config: {
       responseMimeType: 'application/json',

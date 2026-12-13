@@ -6,7 +6,7 @@ const SESSIONS_KEY = 'cwma_voice_coach_sessions_v1';
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   liveModel: 'gemini-4-live',
-  scoringModel: 'gemini-2.5-flash',
+  scoringModel: 'gemini-3.8-flash',
 };
 
 export function loadSettings(): AppSettings {
@@ -14,10 +14,15 @@ export function loadSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const rawScoring = parsed.scoringModel || DEFAULT_SETTINGS.scoringModel;
+    // Auto-migrate deprecated 2.5 scoring models to gemini-3.8-flash
+    const scoringModel = rawScoring.startsWith('gemini-2.5')
+      ? 'gemini-3.8-flash'
+      : rawScoring;
     return {
       apiKey: parsed.apiKey ?? '',
       liveModel: parsed.liveModel || DEFAULT_SETTINGS.liveModel,
-      scoringModel: parsed.scoringModel || DEFAULT_SETTINGS.scoringModel,
+      scoringModel,
     };
   } catch {
     return DEFAULT_SETTINGS;

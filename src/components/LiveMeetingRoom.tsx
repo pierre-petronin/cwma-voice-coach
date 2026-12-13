@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -68,10 +69,11 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   const [inputDevices, setInputDevices] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
 
-  // Safety-net coach state
+  // Safety-net coach & dossier state
   const [showCoach, setShowCoach] = useState(
     difficulty === 'gentle' || mode.id !== 'full-mock'
   );
+  const [showDossier, setShowDossier] = useState(true);
   const [activePhaseIndex, setActivePhaseIndex] = useState(mode.focusPhaseIndex ?? 0);
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
   const [finsaChecked, setFinsaChecked] = useState<Record<string, boolean>>({
@@ -174,9 +176,9 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
             if (state && (state.input === 'suspended' || state.output === 'suspended')) {
               setAudioSuspended(true);
             }
-            // Trigger a natural opening greeting from the client
+            // Trigger a brief arrival greeting so the advisor leads the meeting (matching real SAQ CWMA format)
             sessionRef.current?.sendTextMessage(
-              '(The advisor has just entered the private banking meeting room. Please give a brief, natural opening greeting in character as the client.)'
+              '(You have just sat down in the private banking meeting room. Give only a brief 1-sentence polite hello like "Good morning, thank you for having me today" and wait for the advisor to welcome you and lead the meeting.)'
             );
           },
           onAudioOutput: (base64Pcm24k) => {
@@ -397,11 +399,7 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
       {/* Main Split Stage */}
       <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left/Center Voice Stage */}
-        <div
-          className={`${
-            showCoach ? 'lg:col-span-7' : 'lg:col-span-10 lg:col-start-2'
-          } flex flex-col gap-5`}
-        >
+        <div className="lg:col-span-7 flex flex-col gap-5">
           {/* Voice Orb Card */}
           <div className="rounded-3xl bg-white border border-[#E5E0D5] shadow-sm p-6 sm:p-10 flex flex-col items-center text-center relative overflow-hidden">
             {status === 'error' ? (
@@ -628,9 +626,64 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
           </div>
         </div>
 
-        {/* Right Safety-Net Coach Panel */}
-        {showCoach && (
-          <aside className="lg:col-span-5 space-y-4">
+        {/* Right Column: Client Dossier Recap + Safety-Net Coach */}
+        <aside className="lg:col-span-5 space-y-4">
+          {/* Client Dossier Recap (always available like prepared exam notes) */}
+          <div className="rounded-2xl bg-white border border-[#E5E0D5] overflow-hidden shadow-xs">
+            <button
+              onClick={() => setShowDossier((v) => !v)}
+              className="w-full px-5 py-3.5 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#8C6D32] hover:bg-[#FAF9F6] transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <BookOpen className="h-3.5 w-3.5" />
+                Client Dossier Recap
+              </span>
+              {showDossier ? (
+                <ChevronUp className="h-4 w-4 text-[#647082]" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-[#647082]" />
+              )}
+            </button>
+
+            {showDossier && (
+              <div className="border-t border-[#EFECE4] px-5 py-4 space-y-3 bg-[#FAF9F6]/60">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-[#1A2433]">
+                      {scenario.name}
+                    </div>
+                    <div className="text-[11px] text-[#647082]">{scenario.subtitle}</div>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F2ECE0] text-[#8C6D32]">
+                    {scenario.aum}
+                  </span>
+                </div>
+
+                <div className="text-[11px] text-[#526072]">
+                  <span className="font-semibold text-[#1A2433]">FinSA Segment: </span>
+                  {scenario.segment}
+                </div>
+
+                {scenario.isCustom ? (
+                  <p className="text-xs text-[#3D4B5E] leading-relaxed whitespace-pre-wrap max-h-44 overflow-y-auto">
+                    {scenario.customDossierText || scenario.summary}
+                  </p>
+                ) : (
+                  <ul className="space-y-1.5 text-xs text-[#3D4B5E]">
+                    {scenario.dossierBullets.map((b, i) => (
+                      <li key={i} className="flex gap-2 leading-relaxed">
+                        <span className="text-[#C5A467] font-bold">•</span>
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+
+          {showCoach && (
+            <>
             {showFreezeHelper && (
               <div className="rounded-2xl bg-[#FDF9F0] border border-[#DFC99B] p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between">
@@ -781,8 +834,9 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
                 })}
               </div>
             </div>
-          </aside>
-        )}
+            </>
+          )}
+        </aside>
       </div>
     </div>
   );
