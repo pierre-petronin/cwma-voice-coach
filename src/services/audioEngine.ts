@@ -1,8 +1,35 @@
 /**
  * Browser PCM Audio Engine for Gemini Live API
- * - Captures mic audio, downsamples to 16kHz 16-bit LE mono PCM, emits base64 chunks
+ * - Uses modern AudioWorkletNode (inline Blob URL, zero external files) with ScriptProcessorNode fallback
+ * - Requests 16kHz native AudioContext (with automatic fallback resampling) for crisp 16-bit LE mono PCM
+ * - Supports microphone device listing & hot-switching without dropping the Live session
  * - Plays back 24kHz 16-bit LE mono PCM gaplessly with instant barge-in cancellation
  */
+
+const WORKLET_CODE = `
+class PcmCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buffer = [];
+    this._targetSize = 1600; // ~100ms at 16kHz
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+    const channel = input[0];
+    for (let i = 0; i < channel.length; i++) {
+      this._buffer.push(channel[i]);
+    }
+    if (this._buffer.length >= this._targetSize) {
+      const chunk = new Float32Array(this._buffer);
+      this._buffer = [];
+      this.port.postMessage(chunk, [chunk.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor('pcm-capture-processor', PcmCaptureProcessor);
+`;
 
 function floatTo16BitPCM(float32Array: Float32Array): Int16Array {
   const int16 = new Int16Array(float32Array.length);
@@ -58,23 +85,32 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
+export interface AudioInputDevice {
+  deviceId: string;
+  label: string;
+}
+
 export class LiveAudioEngine {
   private inputCtx: AudioContext | null = null;
   private outputCtx: AudioContext | null = null;
   private mediaStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
   private processorNode: ScriptProcessorNode | null = null;
   private muteGain: GainNode | null = null;
+  private workletUrl: string | null = null;
 
   private activeSources: Set<AudioBufferSourceNode> = new Set();
   private nextStartTime = 0;
   private isMuted = false;
+  private activeDeviceId = '';
 
   private onAudioChunk?: (base64Pcm16k: string) => void;
   private onMicLevel?: (level: number) => void;
   private onSpeakerLevel?: (level: number) => void;
 
   async start(callbacks: {
+    deviceId?: string;
     onAudioChunk: (base64Pcm16k: string) => void;
     onMicLevel?: (level: number) => void;
     onSpeakerLevel?: (level: number) => void;
@@ -83,61 +119,133 @@ export class LiveAudioEngine {
     this.onMicLevel = callbacks.onMicLevel;
     this.onSpeakerLevel = callbacks.onSpeakerLevel;
 
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+
     // 1. Setup output playback context at 24kHz (native Gemini Live output rate)
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.outputCtx = new AudioCtx({ sampleRate: 24000 });
-    if (this.outputCtx.state === 'suspended') {
-      await this.outputCtx.resume();
+    if (!this.outputCtx) {
+      this.outputCtx = new AudioCtx({ sampleRate: 24000 });
+      if (this.outputCtx.state === 'suspended') {
+        await this.outputCtx.resume();
+      }
+      this.nextStartTime = this.outputCtx.currentTime;
     }
-    this.nextStartTime = this.outputCtx.currentTime;
 
     // 2. Setup mic capture
+    await this.startMicCapture(callbacks.deviceId);
+  }
+
+  private async startMicCapture(deviceId?: string): Promise<void> {
+    await this.stopMicCapture();
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+
+    const audioConstraints: MediaTrackConstraints = {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+    if (deviceId) {
+      audioConstraints.deviceId = { exact: deviceId };
+    }
+
     this.mediaStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
+      audio: audioConstraints,
     });
 
-    this.inputCtx = new AudioCtx();
+    const track = this.mediaStream.getAudioTracks()[0];
+    this.activeDeviceId = track?.getSettings().deviceId || deviceId || '';
+
+    // Try native 16kHz AudioContext first (hardware-resamples cleanly in Chrome/Edge)
+    try {
+      this.inputCtx = new AudioCtx({ sampleRate: 16000 });
+    } catch {
+      this.inputCtx = new AudioCtx();
+    }
     if (this.inputCtx.state === 'suspended') {
       await this.inputCtx.resume();
     }
 
+    const inputSampleRate = this.inputCtx.sampleRate;
     this.sourceNode = this.inputCtx.createMediaStreamSource(this.mediaStream);
-    // 4096 frames at 48kHz is ~85ms — crisp latency and works universally on GitHub Pages without extra worklet files
-    this.processorNode = this.inputCtx.createScriptProcessor(4096, 1, 1);
     this.muteGain = this.inputCtx.createGain();
     this.muteGain.gain.value = 0;
 
-    const inputSampleRate = this.inputCtx.sampleRate;
-
-    this.processorNode.onaudioprocess = (event) => {
+    const handleFloatChunk = (floatData: Float32Array) => {
       if (this.isMuted) {
         this.onMicLevel?.(0);
         return;
       }
-      const inputData = event.inputBuffer.getChannelData(0);
-
-      // Compute RMS for visual orb
       let sumSq = 0;
-      for (let i = 0; i < inputData.length; i++) {
-        sumSq += inputData[i] * inputData[i];
+      for (let i = 0; i < floatData.length; i++) {
+        sumSq += floatData[i] * floatData[i];
       }
-      const rms = Math.sqrt(sumSq / inputData.length);
-      this.onMicLevel?.(Math.min(1, rms * 5));
+      const rms = Math.sqrt(sumSq / Math.max(1, floatData.length));
+      this.onMicLevel?.(Math.min(1, rms * 6));
 
-      const downsampled = downsampleBuffer(inputData, inputSampleRate, 16000);
-      const pcm16 = floatTo16BitPCM(downsampled);
+      const resampled = downsampleBuffer(floatData, inputSampleRate, 16000);
+      const pcm16 = floatTo16BitPCM(resampled);
       const base64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
       this.onAudioChunk?.(base64);
     };
 
+    // Prefer modern AudioWorkletNode (avoids ScriptProcessorNode silence bugs in Chromium)
+    if (this.inputCtx.audioWorklet) {
+      try {
+        const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+        this.workletUrl = URL.createObjectURL(blob);
+        await this.inputCtx.audioWorklet.addModule(this.workletUrl);
+        this.workletNode = new AudioWorkletNode(
+          this.inputCtx,
+          'pcm-capture-processor'
+        );
+        this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+          handleFloatChunk(event.data);
+        };
+        this.sourceNode.connect(this.workletNode);
+        this.workletNode.connect(this.muteGain);
+        this.muteGain.connect(this.inputCtx.destination);
+        return;
+      } catch {
+        // Fall through to ScriptProcessorNode fallback
+      }
+    }
+
+    // Fallback: ScriptProcessorNode
+    this.processorNode = this.inputCtx.createScriptProcessor(4096, 1, 1);
+    this.processorNode.onaudioprocess = (event) => {
+      handleFloatChunk(event.inputBuffer.getChannelData(0));
+    };
     this.sourceNode.connect(this.processorNode);
     this.processorNode.connect(this.muteGain);
     this.muteGain.connect(this.inputCtx.destination);
+  }
+
+  async switchMicrophone(deviceId: string): Promise<void> {
+    await this.startMicCapture(deviceId);
+  }
+
+  async listInputDevices(): Promise<{
+    devices: AudioInputDevice[];
+    activeDeviceId: string;
+  }> {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      return { devices: [], activeDeviceId: this.activeDeviceId };
+    }
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const devices = all
+      .filter((d) => d.kind === 'audioinput')
+      .map((d, idx) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Microphone ${idx + 1}`,
+      }));
+    return { devices, activeDeviceId: this.activeDeviceId };
   }
 
   setMuted(muted: boolean): void {
@@ -180,7 +288,11 @@ export class LiveAudioEngine {
     }
 
     const bytes = base64ToUint8Array(base64Data);
-    const int16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+    const int16 = new Int16Array(
+      bytes.buffer,
+      bytes.byteOffset,
+      Math.floor(bytes.byteLength / 2)
+    );
     const float32 = new Float32Array(int16.length);
 
     let sumSq = 0;
@@ -228,9 +340,16 @@ export class LiveAudioEngine {
     this.onSpeakerLevel?.(0);
   }
 
-  async stop(): Promise<void> {
-    this.clearPlaybackQueue();
-
+  private async stopMicCapture(): Promise<void> {
+    if (this.workletNode) {
+      this.workletNode.disconnect();
+      this.workletNode.port.onmessage = null;
+      this.workletNode = null;
+    }
+    if (this.workletUrl) {
+      URL.revokeObjectURL(this.workletUrl);
+      this.workletUrl = null;
+    }
     if (this.processorNode) {
       this.processorNode.disconnect();
       this.processorNode.onaudioprocess = null;
@@ -252,6 +371,11 @@ export class LiveAudioEngine {
       await this.inputCtx.close().catch(() => undefined);
       this.inputCtx = null;
     }
+  }
+
+  async stop(): Promise<void> {
+    this.clearPlaybackQueue();
+    await this.stopMicCapture();
     if (this.outputCtx) {
       await this.outputCtx.close().catch(() => undefined);
       this.outputCtx = null;

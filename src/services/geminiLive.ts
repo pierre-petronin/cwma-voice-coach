@@ -56,7 +56,8 @@ export interface LiveSessionCallbacks {
 }
 
 export interface LiveSessionHandle {
-  sendAudioChunk: (base64Pcm16k: string) => void;
+  sendAudioChunk: (base64Pcm16k: string) => boolean;
+  sendAudioStreamEnd: () => void;
   sendTextMessage: (text: string) => void;
   close: () => void;
 }
@@ -164,7 +165,7 @@ export async function connectGeminiLiveSession(params: {
 
   return {
     sendAudioChunk: (base64Pcm16k: string) => {
-      if (!isReady || isClosed) return;
+      if (!isReady || isClosed) return false;
       try {
         session.sendRealtimeInput({
           audio: {
@@ -172,8 +173,17 @@ export async function connectGeminiLiveSession(params: {
             mimeType: 'audio/pcm;rate=16000',
           },
         });
+        return true;
       } catch {
-        // Ignore transient send errors while closing
+        return false;
+      }
+    },
+    sendAudioStreamEnd: () => {
+      if (!isReady || isClosed) return;
+      try {
+        session.sendRealtimeInput({ audioStreamEnd: true });
+      } catch {
+        // Ignore
       }
     },
     sendTextMessage: (text: string) => {

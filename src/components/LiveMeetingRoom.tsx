@@ -19,7 +19,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { ADVISORY_PHASES, DIFFICULTY_CONFIG } from '../data/scenarios';
-import { LiveAudioEngine } from '../services/audioEngine';
+import { AudioInputDevice, LiveAudioEngine } from '../services/audioEngine';
 import { connectGeminiLiveSession, LiveSessionHandle } from '../services/geminiLive';
 import {
   AppSettings,
@@ -64,6 +64,9 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
   const [speakerLevel, setSpeakerLevel] = useState(0);
+  const [audioChunksSent, setAudioChunksSent] = useState(0);
+  const [inputDevices, setInputDevices] = useState<AudioInputDevice[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState('');
 
   // Safety-net coach state
   const [showCoach, setShowCoach] = useState(
@@ -243,11 +246,20 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
         audioRef.current = audio;
         await audio.start({
           onAudioChunk: (chunk) => {
-            sessionRef.current?.sendAudioChunk(chunk);
+            const sent = sessionRef.current?.sendAudioChunk(chunk);
+            if (sent) {
+              setAudioChunksSent((c) => c + 1);
+            }
           },
           onMicLevel: (lvl) => setMicLevel(lvl),
           onSpeakerLevel: (lvl) => setSpeakerLevel(lvl),
         });
+
+        const { devices, activeDeviceId } = await audio.listInputDevices();
+        if (!cancelled) {
+          setInputDevices(devices);
+          setSelectedDeviceId(activeDeviceId);
+        }
 
         if (cancelled) {
           await audio.stop();
@@ -291,6 +303,21 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
     const next = !isMuted;
     setIsMuted(next);
     audioRef.current?.setMuted(next);
+    if (next) {
+      sessionRef.current?.sendAudioStreamEnd();
+    }
+  };
+
+  const handleSwitchMic = async (deviceId: string) => {
+    setSelectedDeviceId(deviceId);
+    try {
+      await audioRef.current?.switchMicrophone(deviceId);
+      setAudioSuspended(false);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not switch microphone.'
+      );
+    }
   };
 
   const handleSendText = (e: React.FormEvent) => {
@@ -458,15 +485,35 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
                             : 'Live — speak naturally whenever you’re ready'}
                   </div>
 
-                  {/* Live Mic Input Level Meter */}
-                  <div className="flex items-center justify-center gap-2 pt-1">
-                    <span className="text-[10px] font-medium text-[#7B8797]">Mic</span>
-                    <div className="w-28 h-1.5 rounded-full bg-[#EFECE4] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#2B8A68] transition-all duration-75"
-                        style={{ width: `${Math.min(100, Math.round(micLevel * 100))}%` }}
-                      />
+                  {/* Live Mic Input Level Meter + Device Selector */}
+                  <div className="flex flex-col items-center gap-2 pt-1.5">
+                    <div className="flex items-center justify-center gap-2.5">
+                      <span className="text-[10px] font-medium text-[#7B8797]">Mic</span>
+                      <div className="w-32 h-2 rounded-full bg-[#EFECE4] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#2B8A68] transition-all duration-75"
+                          style={{ width: `${Math.min(100, Math.round(micLevel * 100))}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-mono text-[#7B8797]">
+                        {audioChunksSent > 0 ? `${audioChunksSent} pkts` : 'idle'}
+                      </span>
                     </div>
+
+                    {inputDevices.length > 0 && (
+                      <select
+                        value={selectedDeviceId}
+                        onChange={(e) => void handleSwitchMic(e.target.value)}
+                        aria-label="Select microphone"
+                        className="max-w-xs rounded-lg border border-[#E2DDD2] bg-[#FAF9F6] px-2.5 py-1 text-[11px] text-[#526072] focus:outline-none focus:ring-1 focus:ring-[#C5A467]"
+                      >
+                        {inputDevices.map((d) => (
+                          <option key={d.deviceId} value={d.deviceId}>
+                            Mic: {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 </div>
 
