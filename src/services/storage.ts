@@ -28,6 +28,34 @@ export function saveSettings(settings: AppSettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
+/**
+ * Reads `#key=...` from the URL hash (never sent to any server),
+ * saves it to localStorage, and immediately strips it from the URL bar.
+ * Returns true if a magic key was imported.
+ */
+export function consumeMagicKeyFromHash(): boolean {
+  try {
+    const rawHash = window.location.hash.replace(/^#/, '');
+    if (!rawHash) return false;
+    const params = new URLSearchParams(rawHash);
+    const key = params.get('key')?.trim();
+    if (!key) return false;
+
+    const current = loadSettings();
+    saveSettings({ ...current, apiKey: key });
+
+    // Strip the hash immediately so the key is not left in the address bar or browser history
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + window.location.search
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function loadSessions(): SavedSession[] {
   try {
     const raw = localStorage.getItem(SESSIONS_KEY);

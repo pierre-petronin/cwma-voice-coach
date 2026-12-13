@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LiveMeetingRoom } from './components/LiveMeetingRoom';
 import { ScorecardView } from './components/ScorecardView';
 import { SettingsModal } from './components/SettingsModal';
@@ -6,6 +6,7 @@ import { SetupDashboard } from './components/SetupDashboard';
 import { CLIENT_SCENARIOS, PRACTICE_MODES } from './data/scenarios';
 import { generateObserverScorecard } from './services/observerScorer';
 import {
+  consumeMagicKeyFromHash,
   deleteSession,
   loadSessions,
   loadSettings,
@@ -24,8 +25,21 @@ import {
 type Screen = 'setup' | 'meeting' | 'scorecard';
 
 export function App() {
-  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [magicBanner, setMagicBanner] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const imported = consumeMagicKeyFromHash();
+    if (imported) {
+      window.setTimeout(() => setMagicBanner(true), 0);
+    }
+    return loadSettings();
+  });
   const [showSettings, setShowSettings] = useState(false);
+
+  useEffect(() => {
+    if (!magicBanner) return;
+    const t = window.setTimeout(() => setMagicBanner(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [magicBanner]);
 
   const [screen, setScreen] = useState<Screen>('setup');
   const [selectedMode, setSelectedMode] = useState<PracticeMode>('drill-opening');
@@ -105,6 +119,12 @@ export function App() {
 
   return (
     <>
+      {magicBanner && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-2xl bg-[#1A2433] text-white px-4 py-3 text-xs font-medium shadow-xl border border-[#C5A467]/40">
+          Voice Coach connected — you&apos;re all set to practice!
+        </div>
+      )}
+
       {screen === 'setup' && (
         <SetupDashboard
           hasApiKey={Boolean(settings.apiKey.trim())}

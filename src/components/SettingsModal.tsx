@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, ShieldCheck, X, ExternalLink } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck, X, ExternalLink } from 'lucide-react';
 import { AppSettings } from '../types';
 
 interface SettingsModalProps {
@@ -17,6 +17,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [liveModel, setLiveModel] = useState(settings.liveModel);
   const [scoringModel, setScoringModel] = useState(settings.scoringModel);
   const [showKey, setShowKey] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleCopyMagicLink = async () => {
+    const trimmed = apiKey.trim();
+    if (!trimmed) return;
+    const baseUrl = window.location.origin + window.location.pathname;
+    const magicUrl = `${baseUrl}#key=${encodeURIComponent(trimmed)}`;
+    await navigator.clipboard.writeText(magicUrl);
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2500);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,6 +134,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </select>
             </div>
           </div>
+
+          {apiKey.trim() && (
+            <div className="rounded-xl bg-[#FAF8F2] border border-[#E5D7B8] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-[#526072]">
+                <div className="font-semibold text-[#1A2433]">Share one-click setup link</div>
+                <p className="mt-0.5 leading-relaxed">
+                  Send this private link so she never has to paste the key — it auto-saves and clears from the URL bar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyMagicLink()}
+                className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A2433] hover:bg-[#263448] text-white text-xs font-medium transition-colors cursor-pointer"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#7CE0B5]" />
+                    Copied!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-[#E5C98E]" />
+                    Copy Magic Link
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
