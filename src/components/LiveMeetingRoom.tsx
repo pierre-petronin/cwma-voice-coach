@@ -27,6 +27,7 @@ import {
 } from '../data/scenarios';
 import { AudioInputDevice, LiveAudioEngine } from '../services/audioEngine';
 import { connectGeminiLiveSession, LiveSessionHandle } from '../services/geminiLive';
+import { BuddhaCoachCard, LotusIcon } from './BuddhaCoachCard';
 import {
   AppSettings,
   ClientMood,
@@ -88,10 +89,11 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   const [advisorTalkTicks, setAdvisorTalkTicks] = useState(0);
   const [clientTalkTicks, setClientTalkTicks] = useState(0);
 
-  // Safety-net coach & dossier state
+  // Safety-net coach, Buddha coach & dossier state
   const [showCoach, setShowCoach] = useState(
     difficulty === 'gentle' || mode.id !== 'full-mock'
   );
+  const [showBuddha, setShowBuddha] = useState(true);
   const [showDossier, setShowDossier] = useState(true);
   const [activePhaseIndex, setActivePhaseIndex] = useState(mode.focusPhaseIndex ?? 0);
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
@@ -427,6 +429,18 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
           </div>
 
           <button
+            onClick={() => setShowBuddha((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+              showBuddha
+                ? 'border-[#C5A467] bg-[#FDF7E8] text-[#7D5D22]'
+                : 'border-[#D8D2C5] bg-white text-[#526072] hover:bg-[#FAF8F3]'
+            }`}
+          >
+            <LotusIcon className="h-3.5 w-3.5 text-[#B08D4A]" />
+            <span className="hidden sm:inline">Buddha Coach</span>
+          </button>
+
+          <button
             onClick={() => setShowCoach((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
               showCoach
@@ -656,6 +670,18 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
               </>
             )}
           </div>
+
+          {/* Separate Buddha Coach Encouragement Companion */}
+          {showBuddha && (
+            <BuddhaCoachCard
+              apiKey={settings.apiKey}
+              scoringModel={settings.scoringModel}
+              clientName={scenario.name}
+              transcript={transcript}
+              advisorTalkPct={advisorTalkPct}
+              onClose={() => setShowBuddha(false)}
+            />
+          )}
 
           {/* Collapsible Live Transcript */}
           <div className="rounded-2xl bg-white border border-[#E5E0D5] overflow-hidden shadow-xs">

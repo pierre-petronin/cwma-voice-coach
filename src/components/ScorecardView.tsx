@@ -13,7 +13,9 @@ import {
   Target,
   XCircle,
 } from 'lucide-react';
+import { BUDDHA_SCORECARD_BLESSINGS } from '../services/buddhaCoach';
 import { ObserverScorecard, SavedSession } from '../types';
+import { LotusIcon } from './BuddhaCoachCard';
 
 interface ScorecardViewProps {
   session: SavedSession;
@@ -137,6 +139,21 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
                 </h1>
                 <p className="text-sm text-[#4A5568] leading-relaxed">
                   {scorecard.encouragingSummary}
+                </p>
+              </div>
+            </section>
+
+            {/* Gentle Note from Buddha Coach */}
+            <section className="rounded-2xl bg-gradient-to-r from-[#FCF8EE] to-[#F5ECDA] border border-[#E3CFA4] p-4 sm:p-5 flex items-start gap-3.5 shadow-xs">
+              <div className="h-9 w-9 rounded-full bg-[#C5A467]/20 border border-[#C5A467]/40 text-[#856426] flex items-center justify-center shrink-0 mt-0.5">
+                <LotusIcon className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#856426]">
+                  Note from Buddha Coach
+                </div>
+                <p className="font-serif-display text-lg italic text-[#2B2418] leading-snug">
+                  “{scorecard.passed ? BUDDHA_SCORECARD_BLESSINGS.passed : BUDDHA_SCORECARD_BLESSINGS.growing}”
                 </p>
               </div>
             </section>

@@ -20,6 +20,8 @@ import {
   DIFFICULTY_CONFIG,
   PRACTICE_MODES,
 } from '../data/scenarios';
+import { BUDDHA_OPENING_WISDOM } from '../services/buddhaCoach';
+import { LotusIcon } from './BuddhaCoachCard';
 import {
   ClientMood,
   ClientPersonality,
@@ -79,6 +81,8 @@ export const SetupDashboard: React.FC<SetupDashboardProps> = ({
   onDeleteSession,
 }) => {
   const [showCustomTab, setShowCustomTab] = useState(Boolean(selectedScenario.isCustom));
+  const [buddhaIdx, setBuddhaIdx] = useState(0);
+  const openingWisdom = BUDDHA_OPENING_WISDOM[buddhaIdx % BUDDHA_OPENING_WISDOM.length];
 
   const handleSelectCustom = () => {
     setShowCustomTab(true);
@@ -572,6 +576,26 @@ export const SetupDashboard: React.FC<SetupDashboardProps> = ({
                   Safety-Net Coach &amp; Bridge Phrases available inside
                 </p>
               </div>
+            </div>
+
+            {/* Pre-Session Grounding from Buddha Coach */}
+            <div className="rounded-2xl bg-gradient-to-br from-[#FCF8EE] to-[#F5ECDA] border border-[#E3CFA4] p-5 shadow-xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#856426]">
+                  <LotusIcon className="h-4 w-4" />
+                  Buddha Coach · Before You Begin
+                </div>
+                <button
+                  onClick={() => setBuddhaIdx((i) => i + 1)}
+                  className="text-[11px] font-medium text-[#856426] hover:underline cursor-pointer"
+                >
+                  Another
+                </button>
+              </div>
+              <p className="font-serif-display text-base italic text-[#2B2418] leading-snug">
+                “{openingWisdom.quote}”
+              </p>
+              <p className="text-[11px] text-[#7D6538]">{openingWisdom.breathCue}</p>
             </div>
 
             {/* Session History */}
