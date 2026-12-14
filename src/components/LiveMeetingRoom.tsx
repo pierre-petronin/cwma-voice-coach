@@ -19,11 +19,18 @@ import {
   Volume2,
   Wind,
 } from 'lucide-react';
-import { ADVISORY_PHASES, DIFFICULTY_CONFIG } from '../data/scenarios';
+import {
+  ADVISORY_PHASES,
+  CLIENT_MOODS,
+  CLIENT_PERSONALITIES,
+  DIFFICULTY_CONFIG,
+} from '../data/scenarios';
 import { AudioInputDevice, LiveAudioEngine } from '../services/audioEngine';
 import { connectGeminiLiveSession, LiveSessionHandle } from '../services/geminiLive';
 import {
   AppSettings,
+  ClientMood,
+  ClientPersonality,
   ClientScenario,
   DifficultyLevel,
   PracticeModeConfig,
@@ -35,6 +42,9 @@ interface LiveMeetingRoomProps {
   scenario: ClientScenario;
   mode: PracticeModeConfig;
   difficulty: DifficultyLevel;
+  mood: ClientMood;
+  personality: ClientPersonality;
+  customPersonaNote?: string;
   onEndSession: (
     transcript: TranscriptEntry[],
     durationSeconds: number,
@@ -56,6 +66,9 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
   scenario,
   mode,
   difficulty,
+  mood,
+  personality,
+  customPersonaNote,
   onEndSession,
   onCancel,
 }) => {
@@ -168,6 +181,9 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
         scenario,
         mode,
         difficulty,
+        mood,
+        personality,
+        customPersonaNote,
         callbacks: {
           onOpen: () => {
             if (!cancelled) {
@@ -397,7 +413,8 @@ export const LiveMeetingRoom: React.FC<LiveMeetingRoomProps> = ({
               {scenario.name}
             </div>
             <div className="text-[11px] text-[#647082] truncate">
-              {mode.shortLabel} · {DIFFICULTY_CONFIG[difficulty].badge} ·{' '}
+              {mode.shortLabel} · {CLIENT_MOODS[mood].shortLabel} &amp;{' '}
+              {CLIENT_PERSONALITIES[personality].shortLabel} ·{' '}
               <span className="font-mono text-[10px]">{activeModel}</span>
             </div>
           </div>

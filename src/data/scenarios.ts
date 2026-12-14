@@ -1,4 +1,11 @@
-import { AdvisoryPhase, ClientScenario, DifficultyLevel, PracticeModeConfig } from '../types';
+import {
+  AdvisoryPhase,
+  ClientMood,
+  ClientPersonality,
+  ClientScenario,
+  DifficultyLevel,
+  PracticeModeConfig,
+} from '../types';
 
 export const PRACTICE_MODES: PracticeModeConfig[] = [
   {
@@ -73,6 +80,88 @@ export const PRACTICE_MODES: PracticeModeConfig[] = [
       'Assume we have agreed in principle on the investment proposal and fee structure. Give a soft closing signal: "This all sounds very solid and clear to me." Wait to see if the advisor summarizes key points, mentions relevant broader bank services (like wealth planning, succession/tax specialists, or financing), confirms documentation/next steps with a specific date and time, and naturally checks client satisfaction / referrals.',
   },
 ];
+
+export const CLIENT_MOODS: Record<
+  ClientMood,
+  { label: string; shortLabel: string; description: string; promptRule: string }
+> = {
+  warm: {
+    label: 'Warm & Receptive',
+    shortLabel: 'Warm',
+    description: 'Friendly, open tone — puts you at ease.',
+    promptRule:
+      'Your mood today is warm, welcoming, and receptive. Speak with genuine friendliness and an encouraging, relaxed tone.',
+  },
+  neutral: {
+    label: 'Neutral & Professional',
+    shortLabel: 'Neutral',
+    description: 'Polite, composed private banking demeanor.',
+    promptRule:
+      'Your mood today is polite, composed, and professionally neutral — classic Swiss private banking courtesy without being overly effusive.',
+  },
+  impatient: {
+    label: 'Busy & Impatient',
+    shortLabel: 'Impatient',
+    description: 'Time-pressured, dislikes fluff, wants crisp answers.',
+    promptRule:
+      'Your mood today is busy and slightly impatient. You have another meeting after this, speak crisply, and gently nudge the advisor to get to the point if they ramble or repeat themselves.',
+  },
+  skeptical: {
+    label: 'Skeptical & Guarded',
+    shortLabel: 'Skeptical',
+    description: 'Cautious, questions assumptions until trust is earned.',
+    promptRule:
+      'Your mood today is skeptical and guarded. You are cautious about banks and fees, question vague claims, and only warm up once the advisor demonstrates genuine listening and transparency.',
+  },
+  anxious: {
+    label: 'Stressed & Risk-Wary',
+    shortLabel: 'Anxious',
+    description: 'Worried about losing wealth, needs calm reassurance.',
+    promptRule:
+      'Your mood today is noticeably anxious and protective of your wealth. You worry about market downturns and making the wrong choice, and respond well to calm, structured, empathetic reassurance.',
+  },
+};
+
+export const CLIENT_PERSONALITIES: Record<
+  ClientPersonality,
+  { label: string; shortLabel: string; description: string; promptRule: string }
+> = {
+  collaborative: {
+    label: 'Collaborative & Curious',
+    shortLabel: 'Collaborative',
+    description: 'Engaged partner who asks thoughtful questions.',
+    promptRule:
+      'Personality: Collaborative and curious. You engage in natural two-way dialogue, ask thoughtful clarifying questions, and appreciate being treated as an equal partner.',
+  },
+  analytical: {
+    label: 'Analytical & Detail-Driven',
+    shortLabel: 'Analytical',
+    description: 'Focuses on numbers, fees, risk metrics & SAA/TAA logic.',
+    promptRule:
+      'Personality: Analytical and detail-oriented. You care about exact numbers, fee percentages, asset allocation splits, and logical explanations of SAA vs. TAA and risk. Probe any fuzzy math or buzzwords.',
+  },
+  emotional: {
+    label: 'Big-Picture & Family-Focused',
+    shortLabel: 'Big-Picture',
+    description: 'Cares about family, legacy & peace of mind over spreadsheets.',
+    promptRule:
+      'Personality: Big-picture and relationship-driven. You care far more about family security, lifestyle, legacy, and personal trust than technical jargon. Ask the advisor to translate complex finance into what it means for your life.',
+  },
+  dominant: {
+    label: 'Dominant & Challenging',
+    shortLabel: 'Challenging',
+    description: 'Assertive, tests poise, pushes back on fees & control.',
+    promptRule:
+      'Personality: Assertive and challenging (classic self-made entrepreneur). You occasionally try to steer the conversation, challenge generic pitches, and test whether the advisor maintains calm authority and consultative control.',
+  },
+  reserved: {
+    label: 'Quiet & Reserved',
+    shortLabel: 'Reserved',
+    description: 'Short answers until drawn out with open-ended questions.',
+    promptRule:
+      'Personality: Quiet, understated, and reserved. Give brief 1–2 sentence answers to closed questions; only open up with deeper goals, family details, and hidden assets when the advisor uses warm open-ended questions (Questioning Funnel) and leaves space for you to talk.',
+  },
+};
 
 export const DIFFICULTY_CONFIG: Record<
   DifficultyLevel,

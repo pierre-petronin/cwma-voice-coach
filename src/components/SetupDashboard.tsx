@@ -13,8 +13,16 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import { CLIENT_SCENARIOS, DIFFICULTY_CONFIG, PRACTICE_MODES } from '../data/scenarios';
 import {
+  CLIENT_MOODS,
+  CLIENT_PERSONALITIES,
+  CLIENT_SCENARIOS,
+  DIFFICULTY_CONFIG,
+  PRACTICE_MODES,
+} from '../data/scenarios';
+import {
+  ClientMood,
+  ClientPersonality,
   ClientScenario,
   DifficultyLevel,
   PracticeMode,
@@ -28,6 +36,12 @@ interface SetupDashboardProps {
   onSelectMode: (mode: PracticeMode) => void;
   selectedDifficulty: DifficultyLevel;
   onSelectDifficulty: (diff: DifficultyLevel) => void;
+  selectedMood: ClientMood;
+  onSelectMood: (mood: ClientMood) => void;
+  selectedPersonality: ClientPersonality;
+  onSelectPersonality: (personality: ClientPersonality) => void;
+  customPersonaNote: string;
+  onChangeCustomPersonaNote: (note: string) => void;
   selectedScenario: ClientScenario;
   onSelectScenario: (scenario: ClientScenario) => void;
   customDossierText: string;
@@ -47,6 +61,12 @@ export const SetupDashboard: React.FC<SetupDashboardProps> = ({
   onSelectMode,
   selectedDifficulty,
   onSelectDifficulty,
+  selectedMood,
+  onSelectMood,
+  selectedPersonality,
+  onSelectPersonality,
+  customPersonaNote,
+  onChangeCustomPersonaNote,
   selectedScenario,
   onSelectScenario,
   customDossierText,
@@ -393,6 +413,106 @@ export const SetupDashboard: React.FC<SetupDashboardProps> = ({
                 })}
               </div>
             </section>
+
+            {/* Step 4: Investor Mood & Personality */}
+            <section className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-2xl font-semibold text-[#1A2433]">
+                  4. Investor Mood &amp; Personality
+                </h2>
+                <span className="text-xs text-[#647082]">
+                  Mix &amp; match any client temperament
+                </span>
+              </div>
+
+              <div className="rounded-2xl bg-white border border-[#E4DFD4] p-5 space-y-5 shadow-xs">
+                {/* Mood Row */}
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#526072]">
+                    Mood Today
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {(Object.keys(CLIENT_MOODS) as ClientMood[]).map((m) => {
+                      const cfg = CLIENT_MOODS[m];
+                      const active = selectedMood === m;
+                      return (
+                        <button
+                          key={m}
+                          onClick={() => onSelectMood(m)}
+                          title={cfg.description}
+                          className={`text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                            active
+                              ? 'border-[#1A2433] bg-[#1A2433] text-white shadow-xs'
+                              : 'border-[#E4DFD4] bg-[#FAF9F6] text-[#1A2433] hover:border-[#C5A467]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">{cfg.shortLabel}</div>
+                          <div
+                            className={`mt-0.5 text-[10px] leading-snug line-clamp-2 ${
+                              active ? 'text-[#CBD4E1]' : 'text-[#647082]'
+                            }`}
+                          >
+                            {cfg.description}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Personality Row */}
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#526072]">
+                    Personality Style
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {(Object.keys(CLIENT_PERSONALITIES) as ClientPersonality[]).map(
+                      (p) => {
+                        const cfg = CLIENT_PERSONALITIES[p];
+                        const active = selectedPersonality === p;
+                        return (
+                          <button
+                            key={p}
+                            onClick={() => onSelectPersonality(p)}
+                            title={cfg.description}
+                            className={`text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                              active
+                                ? 'border-[#1A2433] bg-[#1A2433] text-white shadow-xs'
+                                : 'border-[#E4DFD4] bg-[#FAF9F6] text-[#1A2433] hover:border-[#C5A467]'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold">
+                              {cfg.shortLabel}
+                            </div>
+                            <div
+                              className={`mt-0.5 text-[10px] leading-snug line-clamp-2 ${
+                                active ? 'text-[#CBD4E1]' : 'text-[#647082]'
+                              }`}
+                            >
+                              {cfg.description}
+                            </div>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+
+                {/* Optional Custom Trait */}
+                <div className="pt-1">
+                  <label className="block text-[11px] font-medium text-[#526072] mb-1">
+                    Optional custom quirk or note
+                  </label>
+                  <input
+                    type="text"
+                    value={customPersonaNote}
+                    onChange={(e) => onChangeCustomPersonaNote(e.target.value)}
+                    placeholder="e.g., Interrupts when hearing banking jargon, or very protective of children’s inheritance…"
+                    className="w-full rounded-xl border border-[#E2DDD2] bg-[#FAF9F6] px-3.5 py-2 text-xs text-[#1A2433] focus:outline-none focus:ring-2 focus:ring-[#C5A467]/50"
+                  />
+                </div>
+              </div>
+            </section>
           </div>
 
           {/* Right 4 cols: Prep Brief + Launch CTA + History */}
@@ -409,8 +529,16 @@ export const SetupDashboard: React.FC<SetupDashboardProps> = ({
                   {selectedScenario.name}
                 </h3>
                 <p className="text-xs text-[#647082]">
-                  {currentModeConfig.label} · {DIFFICULTY_CONFIG[selectedDifficulty].badge}
+                  {currentModeConfig.shortLabel} · {DIFFICULTY_CONFIG[selectedDifficulty].badge}
                 </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#F2EFE8] text-[#526072]">
+                    Mood: {CLIENT_MOODS[selectedMood].shortLabel}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#F2EFE8] text-[#526072]">
+                    Style: {CLIENT_PERSONALITIES[selectedPersonality].shortLabel}
+                  </span>
+                </div>
               </div>
 
               {!selectedScenario.isCustom && selectedScenario.dossierBullets.length > 0 && (

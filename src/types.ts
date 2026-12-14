@@ -8,6 +8,20 @@ export type PracticeMode =
 
 export type DifficultyLevel = 'gentle' | 'standard' | 'tough';
 
+export type ClientMood =
+  | 'warm'
+  | 'neutral'
+  | 'impatient'
+  | 'skeptical'
+  | 'anxious';
+
+export type ClientPersonality =
+  | 'collaborative'
+  | 'analytical'
+  | 'emotional'
+  | 'dominant'
+  | 'reserved';
+
 export interface ClientScenario {
   id: string;
   name: string;
@@ -98,6 +112,8 @@ export interface SavedSession {
   scenarioName: string;
   modeLabel: string;
   difficulty: DifficultyLevel;
+  mood?: ClientMood;
+  personality?: ClientPersonality;
   durationSeconds: number;
   advisorTalkPct?: number;
   transcript: TranscriptEntry[];

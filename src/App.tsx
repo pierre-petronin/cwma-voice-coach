@@ -15,6 +15,8 @@ import {
 } from './services/storage';
 import {
   AppSettings,
+  ClientMood,
+  ClientPersonality,
   ClientScenario,
   DifficultyLevel,
   PracticeMode,
@@ -44,6 +46,9 @@ export function App() {
   const [screen, setScreen] = useState<Screen>('setup');
   const [selectedMode, setSelectedMode] = useState<PracticeMode>('drill-intro-positioning');
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyLevel>('gentle');
+  const [selectedMood, setSelectedMood] = useState<ClientMood>('warm');
+  const [selectedPersonality, setSelectedPersonality] = useState<ClientPersonality>('collaborative');
+  const [customPersonaNote, setCustomPersonaNote] = useState('');
   const [selectedScenario, setSelectedScenario] = useState<ClientScenario>(CLIENT_SCENARIOS[0]);
   const [customClientName, setCustomClientName] = useState('');
   const [customDossierText, setCustomDossierText] = useState('');
@@ -106,6 +111,8 @@ export function App() {
       scenarioName: selectedScenario.name,
       modeLabel: currentModeConfig.shortLabel,
       difficulty: selectedDifficulty,
+      mood: selectedMood,
+      personality: selectedPersonality,
       durationSeconds,
       advisorTalkPct,
       transcript,
@@ -139,6 +146,12 @@ export function App() {
           onSelectMode={setSelectedMode}
           selectedDifficulty={selectedDifficulty}
           onSelectDifficulty={setSelectedDifficulty}
+          selectedMood={selectedMood}
+          onSelectMood={setSelectedMood}
+          selectedPersonality={selectedPersonality}
+          onSelectPersonality={setSelectedPersonality}
+          customPersonaNote={customPersonaNote}
+          onChangeCustomPersonaNote={setCustomPersonaNote}
           selectedScenario={selectedScenario}
           onSelectScenario={setSelectedScenario}
           customDossierText={customDossierText}
@@ -163,6 +176,9 @@ export function App() {
           scenario={selectedScenario}
           mode={currentModeConfig}
           difficulty={selectedDifficulty}
+          mood={selectedMood}
+          personality={selectedPersonality}
+          customPersonaNote={customPersonaNote}
           onEndSession={handleEndSession}
           onCancel={() => setScreen('setup')}
         />

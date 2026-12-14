@@ -1,13 +1,28 @@
 import { GoogleGenAI, Modality } from '@google/genai';
-import { DIFFICULTY_CONFIG } from '../data/scenarios';
-import { ClientScenario, DifficultyLevel, PracticeModeConfig } from '../types';
+import {
+  CLIENT_MOODS,
+  CLIENT_PERSONALITIES,
+  DIFFICULTY_CONFIG,
+} from '../data/scenarios';
+import {
+  ClientMood,
+  ClientPersonality,
+  ClientScenario,
+  DifficultyLevel,
+  PracticeModeConfig,
+} from '../types';
 
 export function buildClientSystemInstruction(
   scenario: ClientScenario,
   mode: PracticeModeConfig,
-  difficulty: DifficultyLevel
+  difficulty: DifficultyLevel,
+  mood: ClientMood,
+  personality: ClientPersonality,
+  customPersonaNote?: string
 ): string {
   const diff = DIFFICULTY_CONFIG[difficulty];
+  const moodCfg = CLIENT_MOODS[mood];
+  const persCfg = CLIENT_PERSONALITIES[personality];
 
   const dossierBlock = scenario.isCustom
     ? `CUSTOM CLIENT DOSSIER PROVIDED BY THE ADVISOR:\n${scenario.customDossierText || scenario.summary}`
@@ -34,6 +49,16 @@ ${mode.openingContext}
 
 DIFFICULTY & BEHAVIORAL CALIBRATION (${diff.label}):
 ${diff.promptRules}
+
+INVESTOR MOOD (${moodCfg.label}):
+${moodCfg.promptRule}
+
+INVESTOR PERSONALITY (${persCfg.label}):
+${persCfg.promptRule}${
+    customPersonaNote?.trim()
+      ? `\n\nADDITIONAL CUSTOM CLIENT TRAIT:\n${customPersonaNote.trim()}`
+      : ''
+  }
 
 STRICT ROLE-PLAY RULES:
 1. Stay 100% in character as the client at all times. NEVER break character, never give exam coaching or meta-feedback during the call (a separate silent observer grades the transcript afterward).
@@ -68,16 +93,36 @@ export async function connectGeminiLiveSession(params: {
   scenario: ClientScenario;
   mode: PracticeModeConfig;
   difficulty: DifficultyLevel;
+  mood: ClientMood;
+  personality: ClientPersonality;
+  customPersonaNote?: string;
   callbacks: LiveSessionCallbacks;
 }): Promise<LiveSessionHandle> {
-  const { apiKey, model, scenario, mode, difficulty, callbacks } = params;
+  const {
+    apiKey,
+    model,
+    scenario,
+    mode,
+    difficulty,
+    mood,
+    personality,
+    customPersonaNote,
+    callbacks,
+  } = params;
 
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: { apiVersion: 'v1beta' },
   });
 
-  const systemInstruction = buildClientSystemInstruction(scenario, mode, difficulty);
+  const systemInstruction = buildClientSystemInstruction(
+    scenario,
+    mode,
+    difficulty,
+    mood,
+    personality,
+    customPersonaNote
+  );
   let isReady = false;
   let isClosed = false;
 
